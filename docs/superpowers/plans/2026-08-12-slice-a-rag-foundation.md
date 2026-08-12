@@ -2352,25 +2352,40 @@ def _read_text_file(path: Path) -> str:
 
 
 def _parse_pdf(path: Path) -> list[ParsedPage]:
+    """Extract text from a PDF, one ParsedPage per page that yields content."""
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
+    # Deliberately NOT a bare `except Exception`: that would swallow a
+    # NameError or AttributeError from our own code and report a genuine bug
+    # to the user as "this PDF is corrupt", making it undiagnosable.
+    pdf_failures = (PdfReadError, OSError, ValueError, KeyError, TypeError, IndexError)
+
     try:
         reader = PdfReader(str(path))
-        if reader.is_encrypted:
-            try:
-                reader.decrypt("")
-            except Exception as exc:
-                raise DocumentParseError(
-                    "This PDF is password protected.", details={"filename": path.name}
-                ) from exc
+    except pdf_failures as exc:
+        raise DocumentParseError(
+            "The PDF could not be read. It may be corrupt.",
+            details={"filename": path.name},
+        ) from exc
+
+    if reader.is_encrypted:
+        # decrypt() does NOT raise on a wrong password — it returns
+        # PasswordType.NOT_DECRYPTED, which is 0 and therefore falsy. Relying
+        # on an exception here left this message dead for the common case, and
+        # an encrypted PDF was reported to the user as "corrupt" instead.
+        if not reader.decrypt(""):
+            raise DocumentParseError(
+                "This PDF is password protected. Remove the password and upload it again.",
+                details={"filename": path.name},
+            )
+
+    try:
         pages = [
             ParsedPage(page=index, text=clean_text(page.extract_text() or ""))
             for index, page in enumerate(reader.pages, start=1)
         ]
-    except DocumentParseError:
-        raise
-    except (PdfReadError, Exception) as exc:
+    except pdf_failures as exc:
         raise DocumentParseError(
             "The PDF could not be read. It may be corrupt.",
             details={"filename": path.name},
@@ -2380,6 +2395,7 @@ def _parse_pdf(path: Path) -> list[ParsedPage]:
 
 
 def _parse_docx(path: Path) -> list[ParsedPage]:
+    """Extract text from a DOCX, flattening paragraphs and table rows."""
     from docx import Document as DocxDocument
 
     try:
