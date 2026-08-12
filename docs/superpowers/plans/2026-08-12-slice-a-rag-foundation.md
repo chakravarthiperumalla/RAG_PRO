@@ -3990,6 +3990,7 @@ class DocumentService:
 
         except AppError as exc:
             self._db.rollback()
+            self._discard_vectors(user_id, document_id)
             document = self.get_for_user(document_id, user_id)
             document.processing_status = ProcessingStatus.FAILED
             document.error_message = exc.message
@@ -3999,6 +4000,7 @@ class DocumentService:
             raise
         except Exception as exc:
             self._db.rollback()
+            self._discard_vectors(user_id, document_id)
             document = self.get_for_user(document_id, user_id)
             document.processing_status = ProcessingStatus.FAILED
             document.error_message = "Processing failed unexpectedly."
@@ -4009,6 +4011,23 @@ class DocumentService:
 
         self._db.refresh(document)
         return document
+
+    def _discard_vectors(self, user_id: int, document_id: int) -> None:
+        """Best-effort removal of vectors written before a failure.
+
+        add_chunks may have already succeeded when the database commit fails.
+        Without this the row reads FAILED with chunk_count 0 while the content
+        is still searchable in Chroma, with no DocumentChunk rows to cite it —
+        the two stores disagree and nothing surfaces the disagreement.
+        """
+        try:
+            self._store.delete_document(user_id=user_id, document_id=document_id)
+        except Exception:
+            logger.critical(
+                "orphaned vectors for document %s: processing failed and cleanup "
+                "also failed. The vector store and database now disagree.",
+                document_id,
+            )
 
     def list_for_user(
         self,
@@ -4063,8 +4082,21 @@ class DocumentService:
             except OSError:
                 logger.warning("could not delete file %s", stored)
 
-        self._db.delete(document)
-        self._db.commit()
+        try:
+            self._db.delete(document)
+            self._db.commit()
+        except Exception:
+            # The vectors and the file are already gone. A failure here leaves
+            # a row that still lists and previews normally but can never be
+            # retrieved again — invisible unless it is logged loudly.
+            self._db.rollback()
+            logger.critical(
+                "document %s: vectors and file deleted but the database row "
+                "survived. It will appear in listings and never be searchable.",
+                document_id,
+            )
+            raise
+
         logger.info("deleted document id=%s user=%s", document_id, user_id)
 
     def count_for_user(self, user_id: int) -> int:
