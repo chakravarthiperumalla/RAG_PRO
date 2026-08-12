@@ -213,10 +213,11 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.core.config'`.
 """Typed application configuration, sourced entirely from the environment."""
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # app/core/config.py -> app/core -> app -> backend -> repository root
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -262,7 +263,12 @@ class Settings(BaseSettings):
     mmr_lambda: float = 0.6
     per_type_quota: int = 3
 
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # NoDecode is required: pydantic-settings JSON-decodes complex types from
+    # the environment BEFORE any mode="before" validator runs, so a plain
+    # "a,b" value would raise a JSON parse error and never reach _split_origins.
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:5173"]
+    )
     log_level: str = "INFO"
 
     @field_validator("cors_origins", mode="before")
@@ -382,9 +388,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-os.environ.setdefault("JWT_SECRET", "test-secret-not-used-in-production")
-os.environ.setdefault("GROQ_API_KEY", "test-key")
-os.environ.setdefault("MYSQL_PASSWORD", "test-password")
+# backend/tests/conftest.py -> backend/tests -> backend -> repository root
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# These placeholders apply only when no .env exists yet, so Settings() does
+# not raise during test collection on a fresh clone. Setting them
+# unconditionally would break the real-database tests: pydantic-settings ranks
+# real environment variables ABOVE .env values, so a placeholder would silently
+# replace the real MySQL password.
+if not (_REPO_ROOT / ".env").exists():
+    os.environ.setdefault("JWT_SECRET", "test-secret-not-used-in-production")
+    os.environ.setdefault("GROQ_API_KEY", "test-key")
+    os.environ.setdefault("MYSQL_PASSWORD", "test-password")
 ```
 
 - [ ] **Step 10: Run the tests and confirm they pass**
@@ -1586,8 +1601,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-os.environ.setdefault("JWT_SECRET", "test-secret-not-used-in-production")
-os.environ.setdefault("GROQ_API_KEY", "test-key")
+# See Task 1: placeholders only when no .env exists, never over real values.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if not (_REPO_ROOT / ".env").exists():
+    os.environ.setdefault("JWT_SECRET", "test-secret-not-used-in-production")
+    os.environ.setdefault("GROQ_API_KEY", "test-key")
+    os.environ.setdefault("MYSQL_PASSWORD", "test-password")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
