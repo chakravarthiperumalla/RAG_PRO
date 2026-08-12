@@ -1,6 +1,7 @@
 """Typed application configuration, sourced entirely from the environment."""
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -61,8 +62,15 @@ class Settings(BaseSettings):
         return value
 
     def _url_for(self, database: str) -> str:
+        """Build a SQLAlchemy DSN, percent-encoding the credentials.
+
+        A password containing @ : / % or # would otherwise corrupt the
+        user/host boundary of the URL and break the connection.
+        """
+        user = quote_plus(self.mysql_user)
+        password = quote_plus(self.mysql_password)
         return (
-            f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+            f"mysql+pymysql://{user}:{password}"
             f"@{self.mysql_host}:{self.mysql_port}/{database}?charset=utf8mb4"
         )
 

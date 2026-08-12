@@ -1,5 +1,4 @@
 """Settings must come from the environment, with no secret defaults."""
-import os
 import pytest
 from app.core.config import Settings, get_settings
 
@@ -40,3 +39,15 @@ def test_get_settings_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
     assert get_settings() is get_settings()
+
+
+def test_special_characters_in_password_are_encoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MYSQL_PASSWORD", "p@ss:w/rd#1")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    url = Settings().database_url
+
+    assert "p%40ss%3Aw%2Frd%231" in url
+    assert "p@ss:w/rd#1" not in url
+    assert url.count("@") == 1
