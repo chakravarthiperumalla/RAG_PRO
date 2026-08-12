@@ -213,6 +213,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.core.config'`.
 """Typed application configuration, sourced entirely from the environment."""
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -273,8 +274,15 @@ class Settings(BaseSettings):
         return value
 
     def _url_for(self, database: str) -> str:
+        """Build a SQLAlchemy DSN, percent-encoding the credentials.
+
+        A password containing @ : / % or # would otherwise corrupt the
+        user/host boundary of the URL and break the connection.
+        """
+        user = quote_plus(self.mysql_user)
+        password = quote_plus(self.mysql_password)
         return (
-            f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+            f"mysql+pymysql://{user}:{password}"
             f"@{self.mysql_host}:{self.mysql_port}/{database}?charset=utf8mb4"
         )
 
@@ -302,22 +310,45 @@ def get_settings() -> Settings:
 import logging
 import re
 import sys
+import traceback
 
-_REDACT_PATTERNS = [
-    re.compile(r"(gsk_[A-Za-z0-9]{4})[A-Za-z0-9]+"),
-    re.compile(r"(?i)(password|api[_-]?key|token|secret)\s*[=:]\s*\S+"),
+# (pattern, replacement) pairs applied to every log line.
+_REDACTIONS: list[tuple[re.Pattern[str], str]] = [
+    # Groq keys: keep a 4-character prefix so a key can be told apart in logs.
+    (re.compile(r"(gsk_[A-Za-z0-9]{4})[A-Za-z0-9]+"), r"\1***"),
+    # keyword=value / keyword: value idioms.
+    (re.compile(r"(?i)\b(password|api[_-]?key|token|secret)\s*[=:]\s*\S+"), r"\1=***"),
+    # DSN credentials: scheme://user:PASSWORD@host. The MySQL URL this app
+    # builds carries no "password" keyword, so the keyword rule above misses
+    # it entirely — this is the pattern that actually protects it.
+    (re.compile(r"(://[^:/@\s]+:)[^@\s]+(@)"), r"\1***\2"),
 ]
 
 
+def _redact(text: str) -> str:
+    """Mask every credential-shaped substring in a rendered log line."""
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 class RedactionFilter(logging.Filter):
-    """Mask credential-shaped substrings in every emitted record."""
+    """Mask credential-shaped substrings in every emitted record.
+
+    Tracebacks are redacted too. A driver-level connection error routinely
+    embeds the full DSN, so redacting only the message would leak the
+    password through any logger.exception() call.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        for pattern in _REDACT_PATTERNS:
-            message = pattern.sub(lambda m: f"{m.group(1)}***", message)
-        record.msg = message
+        record.msg = _redact(record.getMessage())
         record.args = ()
+
+        if record.exc_info and not record.exc_text:
+            # Pre-rendering into exc_text stops Formatter re-deriving an
+            # unredacted traceback from exc_info later.
+            record.exc_text = _redact("".join(traceback.format_exception(*record.exc_info)))
+
         return True
 
 
@@ -2767,8 +2798,9 @@ filterwarnings =
 `asyncio_default_fixture_loop_scope` is set explicitly because pytest-asyncio emits a
 `PytestDeprecationWarning` on every run without it, which breaks the pristine-output rule.
 
-This file may already exist — Task 2 creates it for exactly that reason. If so, confirm its
-contents match the block above rather than rewriting it.
+This file already exists — Task 1 creates it, because the warning otherwise pollutes every
+test run from Task 1 onward. Confirm its contents match the block above and that the `slow`
+marker is registered, rather than rewriting it.
 
 - [ ] **Step 3: Run it and confirm it fails**
 
