@@ -77,3 +77,20 @@ def test_new_document_starts_as_pending(session: Session) -> None:
     session.commit()
     assert document.processing_status is ProcessingStatus.PENDING
     assert document.chunk_count == 0
+
+
+def test_enum_columns_store_lowercase_values_in_mysql(session: Session) -> None:
+    """The database must spell document_type the same way the API does."""
+    from sqlalchemy import text
+
+    row = session.execute(
+        text(
+            "SELECT COLUMN_TYPE FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = 'documents' AND COLUMN_NAME = 'document_type'"
+        )
+    ).scalar_one()
+
+    assert "'resume'" in row
+    assert "'job_description'" in row
+    assert "'RESUME'" not in row
