@@ -259,7 +259,11 @@ class Settings(BaseSettings):
     chunk_overlap: int = 150
 
     retrieval_top_k: int = 6
-    similarity_threshold: float = 0.25
+    # Tuned for all-MiniLM-L6-v2, whose cosine similarities for genuinely
+    # related resume/JD passages commonly land in the 0.2-0.4 band. A 0.25
+    # floor was observed rejecting real matches — a question about missing
+    # requirements retrieved a single chunk at 0.27 and dropped the rest.
+    similarity_threshold: float = 0.15
     mmr_lambda: float = 0.6
     per_type_quota: int = 3
 
@@ -4372,6 +4376,20 @@ logger = logging.getLogger(__name__)
 _OVERSAMPLE_FACTOR = 5
 _MAX_CANDIDATES = 100
 
+# Every document type the assistant reasons over. Retrieval fetches candidates
+# per type rather than from one pooled query, because a single pooled fetch is
+# capped and a long resume can push every job-description chunk below the cap —
+# the quota then never sees them, and "always retrieves both sides" silently
+# becomes false. Demonstrated: 300 resume chunks vs 2 JD chunks returned zero
+# JD chunks under a pooled fetch.
+_ALL_DOCUMENT_TYPES = (
+    "resume",
+    "job_description",
+    "company_info",
+    "interview_prep",
+    "other",
+)
+
 
 @dataclass(frozen=True)
 class RetrievalResult:
@@ -4457,13 +4475,24 @@ class Retriever:
             raise ValidationError("The question cannot be empty.")
 
         fetch = min(self._top_k * _OVERSAMPLE_FACTOR, _MAX_CANDIDATES)
-        candidates = self._store.search(
-            user_id=user_id,
-            query=query,
-            n_results=fetch,
-            document_types=document_types,
-            document_ids=document_ids,
-        )
+
+        # One fetch per document type, so a type that exists but ranks below a
+        # pooled cap still reaches the quota pass. Types with no stored chunks
+        # simply return nothing, so the extra queries cost almost nothing.
+        types_to_search = list(document_types) if document_types else list(_ALL_DOCUMENT_TYPES)
+
+        candidates: list[StoredChunk] = []
+        for document_type in types_to_search:
+            candidates.extend(
+                self._store.search(
+                    user_id=user_id,
+                    query=query,
+                    n_results=fetch,
+                    document_types=[document_type],
+                    document_ids=document_ids,
+                )
+            )
+        candidates.sort(key=lambda chunk: chunk.similarity, reverse=True)
         considered = len(candidates)
 
         surviving = [c for c in candidates if c.similarity >= self._threshold]
