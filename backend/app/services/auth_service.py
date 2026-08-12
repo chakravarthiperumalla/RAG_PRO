@@ -1,5 +1,6 @@
 """Registration and authentication logic. No HTTP concepts appear here."""
 import logging
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +12,16 @@ from app.models import User
 from app.schemas.auth import RegisterRequest, TokenResponse, UserResponse
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    """A throwaway bcrypt hash used to equalise failed-login timing.
+
+    Computed once on first use rather than at import, so the ~250ms bcrypt
+    cost is not paid by every process that merely imports this module.
+    """
+    return hash_password("not-a-real-password-timing-equaliser")
 
 
 class AuthService:
@@ -42,15 +53,21 @@ class AuthService:
         """Return the user for valid credentials, else raise AuthError.
 
         Unknown email and wrong password raise the identical error so the
-        endpoint cannot be used to enumerate registered accounts.
+        endpoint cannot be used to enumerate registered accounts. bcrypt is
+        run in both cases — see _dummy_hash — so the response *time* does not
+        give away what the response *body* deliberately conceals.
         """
         user = self._db.execute(
             select(User).where(User.email == email.lower())
         ).scalar_one_or_none()
 
-        if user is None or not verify_password(password, user.hashed_password):
-            raise AuthError("Incorrect email or password.")
-        if not user.is_active:
+        # Compare against a throwaway hash when the account does not exist.
+        # Short-circuiting on `user is None` would skip bcrypt entirely and
+        # return in a fraction of the time, which is trivially measurable.
+        stored_hash = user.hashed_password if user is not None else _dummy_hash()
+        password_matches = verify_password(password, stored_hash)
+
+        if user is None or not password_matches or not user.is_active:
             raise AuthError("Incorrect email or password.")
 
         logger.info("authenticated user id=%s", user.id)

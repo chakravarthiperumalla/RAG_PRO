@@ -76,3 +76,49 @@ def test_me_returns_the_authenticated_user(auth_client: TestClient) -> None:
     response = auth_client.get(ME)
     assert response.status_code == 200
     assert response.json()["email"] == "user@example.com"
+
+
+def test_login_timing_does_not_reveal_whether_the_account_exists(client: TestClient) -> None:
+    """An unknown email must not answer measurably faster than a wrong password.
+
+    Both paths must run bcrypt. Without the dummy-hash equaliser the unknown
+    account returns roughly an order of magnitude sooner.
+    """
+    import time
+
+    client.post(REGISTER, json=_payload("real@b.com"))
+
+    def _elapsed(email: str) -> float:
+        samples = []
+        for _ in range(3):
+            started = time.perf_counter()
+            response = client.post(LOGIN, json={"email": email, "password": "WrongPass!"})
+            samples.append(time.perf_counter() - started)
+            assert response.status_code == 401
+        return min(samples)
+
+    known = _elapsed("real@b.com")
+    unknown = _elapsed("ghost@b.com")
+
+    # Generous bound: this catches "bcrypt was skipped entirely", not jitter.
+    assert unknown > known / 3, (
+        f"unknown-email login was far faster ({unknown:.4f}s vs {known:.4f}s), "
+        "which lets an attacker enumerate registered accounts"
+    )
+
+
+def test_wrong_password_and_unknown_email_return_identical_bodies(client: TestClient) -> None:
+    client.post(REGISTER, json=_payload("real2@b.com"))
+
+    wrong = client.post(LOGIN, json={"email": "real2@b.com", "password": "WrongPass!"})
+    unknown = client.post(LOGIN, json={"email": "ghost2@b.com", "password": "WrongPass!"})
+
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+
+
+def test_each_route_is_registered_exactly_once(client: TestClient) -> None:
+    """create_app() mounts the routers; the fixture must not mount them again."""
+    paths = [route.path for route in client.app.routes]
+    for path in ("/api/auth/register", "/api/auth/login", "/api/auth/me"):
+        assert paths.count(path) == 1, f"{path} is registered {paths.count(path)} times"

@@ -49,11 +49,13 @@ def db() -> Iterator[Session]:
 
 @pytest.fixture()
 def client(db: Session) -> Iterator[TestClient]:
-    """A TestClient whose get_db dependency is bound to the test database."""
-    application = create_app()
-    from app.api import auth as auth_router
+    """A TestClient whose get_db dependency is bound to the test database.
 
-    application.include_router(auth_router.router)
+    Routers are NOT mounted here. `create_app()` already mounts every router,
+    so mounting them again would register each route twice and let the fixture
+    drift away from how the real application is assembled.
+    """
+    application = create_app()
 
     def _override_get_db() -> Iterator[Session]:
         yield db
