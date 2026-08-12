@@ -110,3 +110,52 @@ def test_clean_dehyphenates_line_wrapped_words() -> None:
 def test_sample_resume_parses(tmp_path: Path) -> None:
     pages = parse_document(SAMPLES / "sample_resume.txt", "txt")
     assert "Spring Boot" in pages[0].text
+
+
+def test_password_protected_pdf_reports_that_not_corruption(tmp_path: Path) -> None:
+    """An encrypted PDF must say so, not be misreported as corrupt."""
+    pytest.importorskip("reportlab")
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+
+    plain = tmp_path / "plain.pdf"
+    pdf = canvas.Canvas(str(plain))
+    pdf.drawString(72, 720, "SKILLS Java Spring Boot")
+    pdf.showPage()
+    pdf.save()
+
+    encrypted = tmp_path / "locked.pdf"
+    writer = PdfWriter()
+    for page in PdfReader(str(plain)).pages:
+        writer.add_page(page)
+    writer.encrypt("a-password-we-do-not-know")
+    with encrypted.open("wb") as handle:
+        writer.write(handle)
+
+    with pytest.raises(DocumentParseError) as caught:
+        parse_document(encrypted, "pdf")
+
+    assert "password protected" in str(caught.value).lower()
+    assert "corrupt" not in str(caught.value).lower()
+
+
+def test_programming_errors_are_not_reported_as_corrupt_pdfs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bug in our own code must surface, not masquerade as a bad file."""
+    pytest.importorskip("reportlab")
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path / "fine.pdf"
+    pdf = canvas.Canvas(str(path))
+    pdf.drawString(72, 720, "SKILLS Java")
+    pdf.showPage()
+    pdf.save()
+
+    def _boom(_: str) -> str:
+        raise AttributeError("simulated bug in our own cleaning code")
+
+    monkeypatch.setattr("app.rag.parsers.clean_text", _boom)
+
+    with pytest.raises(AttributeError, match="simulated bug"):
+        parse_document(path, "pdf")
