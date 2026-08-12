@@ -3293,14 +3293,22 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from app.core.config import get_settings
 from app.core.exceptions import VectorStoreError
 from app.rag.chunker import Chunk
 from app.rag.embedder import Embedder
 
+if TYPE_CHECKING:  # typing only; the runtime chromadb import stays lazy
+    from chromadb.api.models.Collection import Collection
+
 logger = logging.getLogger(__name__)
+
+# Errors that mean *our* code is wrong, not that Chroma failed. Re-raised
+# untouched so a bug — especially one inside _build_where, the isolation
+# choke point — cannot be reported to the user as an infrastructure outage.
+_PROGRAMMING_ERRORS = (NameError, AttributeError)
 
 
 @dataclass(frozen=True)
@@ -3333,7 +3341,7 @@ class VectorStore:
         self._collection_name = collection_name or settings.chroma_collection
         self._collection = None
 
-    def _get_collection(self):  # type: ignore[no-untyped-def]
+    def _get_collection(self) -> "Collection":
         """Open the persistent collection, creating it on first use."""
         if self._collection is None:
             try:
@@ -3417,10 +3425,27 @@ class VectorStore:
             collection.add(
                 ids=ids, embeddings=embeddings, documents=contents, metadatas=metadatas
             )
+            # Chroma silently DROPS a row whose id already exists rather than
+            # raising, so a bare `return len(ids)` would report success for
+            # data that was never stored. Read the ids back and confirm they
+            # belong to this user before claiming the write succeeded.
+            stored = collection.get(ids=ids, include=["metadatas"])
+        except _PROGRAMMING_ERRORS:
+            raise
         except Exception as exc:
             raise VectorStoreError(
                 "Failed to store document vectors.", details={"document_id": document_id}
             ) from exc
+
+        stored_metadatas = stored.get("metadatas") or []
+        persisted = sum(
+            1 for metadata in stored_metadatas if metadata.get("user_id") == user_id
+        )
+        if persisted != len(ids):
+            raise VectorStoreError(
+                "The vector store did not persist every chunk of this document.",
+                details={"document_id": document_id, "expected": len(ids), "stored": persisted},
+            )
 
         logger.info("stored %d vector(s) for document %s", len(ids), document_id)
         return len(ids)
