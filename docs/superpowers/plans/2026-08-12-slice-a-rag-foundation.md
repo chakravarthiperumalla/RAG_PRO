@@ -2940,12 +2940,19 @@ import logging
 import math
 import struct
 from functools import lru_cache
-from typing import Optional, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Optional, Protocol, runtime_checkable
 
 from app.core.config import get_settings
 from app.core.exceptions import EmbeddingError
 
+if TYPE_CHECKING:  # import only for typing; the runtime import stays lazy
+    from sentence_transformers import SentenceTransformer
+
 logger = logging.getLogger(__name__)
+
+# Errors that mean *our* code is wrong, not that the model or network failed.
+# They are re-raised untouched so a typo cannot masquerade as an outage.
+_PROGRAMMING_ERRORS = (NameError, AttributeError)
 
 
 @runtime_checkable
@@ -2982,7 +2989,7 @@ class HuggingFaceEmbedder:
         self._model = None
         self._dimension: Optional[int] = None
 
-    def _load(self):  # type: ignore[no-untyped-def]
+    def _load(self) -> "SentenceTransformer":
         """Load the transformer once, converting any failure into EmbeddingError."""
         if self._model is None:
             try:
@@ -2992,6 +2999,8 @@ class HuggingFaceEmbedder:
                 self._model = SentenceTransformer(self._model_name, device="cpu")
                 self._dimension = int(self._model.get_sentence_embedding_dimension())
                 logger.info("embedding model ready, dimension=%d", self._dimension)
+            except _PROGRAMMING_ERRORS:
+                raise
             except Exception as exc:
                 raise EmbeddingError(
                     "The embedding model could not be loaded. "
@@ -3020,6 +3029,8 @@ class HuggingFaceEmbedder:
                 show_progress_bar=False,
                 convert_to_numpy=True,
             )
+        except _PROGRAMMING_ERRORS:
+            raise
         except Exception as exc:
             raise EmbeddingError(
                 "Failed to embed the document.", details={"count": len(texts)}
