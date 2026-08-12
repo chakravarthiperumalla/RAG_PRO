@@ -213,7 +213,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'app.core.config'`.
 """Typed application configuration, sourced entirely from the environment."""
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -278,9 +278,14 @@ class Settings(BaseSettings):
 
         A password containing @ : / % or # would otherwise corrupt the
         user/host boundary of the URL and break the connection.
+
+        `quote`, not `quote_plus`: quote_plus encodes a space as "+", but
+        SQLAlchemy's URL parser decodes with unquote, which leaves "+"
+        untouched. A password containing a space would silently arrive at
+        MySQL corrupted. Verified against sqlalchemy 2.0.36.
         """
-        user = quote_plus(self.mysql_user)
-        password = quote_plus(self.mysql_password)
+        user = quote(self.mysql_user, safe="")
+        password = quote(self.mysql_password, safe="")
         return (
             f"mysql+pymysql://{user}:{password}"
             f"@{self.mysql_host}:{self.mysql_port}/{database}?charset=utf8mb4"
@@ -2791,12 +2796,16 @@ testpaths = tests
 asyncio_default_fixture_loop_scope = function
 markers =
     slow: tests that download a model or call a network service
-filterwarnings =
-    ignore::DeprecationWarning
 ```
 
 `asyncio_default_fixture_loop_scope` is set explicitly because pytest-asyncio emits a
 `PytestDeprecationWarning` on every run without it, which breaks the pristine-output rule.
+
+There is deliberately no blanket `filterwarnings = ignore::DeprecationWarning`. Suppressing
+every deprecation would hide real SQLAlchemy 2.x and Pydantic warnings in later tasks and
+turn "pristine output" into a rubber stamp. If a specific third-party warning proves
+genuinely unfixable, add a narrow `ignore:<message>:<category>` entry for that one warning
+with a comment explaining why.
 
 This file already exists — Task 1 creates it, because the warning otherwise pollutes every
 test run from Task 1 onward. Confirm its contents match the block above and that the `slow`
