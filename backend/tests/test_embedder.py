@@ -49,3 +49,41 @@ def test_real_model_produces_384_dimensions() -> None:
     vector = real.embed_query("Spring Boot REST API")
     assert real.dimension == 384
     assert len(vector) == 384
+
+
+def test_programming_errors_are_not_relabelled_as_embedding_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bug in our own code must surface, not look like a model outage."""
+    from app.rag.embedder import HuggingFaceEmbedder
+
+    embedder = HuggingFaceEmbedder()
+
+    class _FakeModel:
+        def encode(self, *args: object, **kwargs: object) -> None:
+            raise AttributeError("simulated bug in our own code")
+
+    monkeypatch.setattr(embedder, "_model", _FakeModel())
+    monkeypatch.setattr(embedder, "_dimension", 384)
+
+    with pytest.raises(AttributeError, match="simulated bug"):
+        embedder.embed_documents(["some text"])
+
+
+def test_genuine_encode_failures_still_become_embedding_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A real model failure must still be wrapped for the caller."""
+    from app.rag.embedder import HuggingFaceEmbedder
+
+    embedder = HuggingFaceEmbedder()
+
+    class _FailingModel:
+        def encode(self, *args: object, **kwargs: object) -> None:
+            raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(embedder, "_model", _FailingModel())
+    monkeypatch.setattr(embedder, "_dimension", 384)
+
+    with pytest.raises(EmbeddingError):
+        embedder.embed_documents(["some text"])
