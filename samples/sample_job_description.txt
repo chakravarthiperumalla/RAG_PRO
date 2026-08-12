@@ -1,0 +1,24 @@
+Associate Backend Engineer — Deloitte
+
+ABOUT THE ROLE
+We are hiring a backend engineer to build and scale internal microservices.
+
+RESPONSIBILITIES
+Design, build, and operate REST APIs used across client-facing products.
+Own services end to end, from schema design through production monitoring.
+Participate in code review and mentor junior engineers.
+
+REQUIRED SKILLS
+Java and Spring Boot, 3+ years
+Relational databases, ideally MySQL or PostgreSQL
+REST API design and versioning
+Docker and Kubernetes
+CI/CD pipelines
+
+PREFERRED QUALIFICATIONS
+Experience with Kafka or another message broker
+Exposure to AWS or Azure
+Familiarity with Temporal or another workflow engine
+
+EDUCATION
+Bachelor's degree in Computer Science or equivalent experience.

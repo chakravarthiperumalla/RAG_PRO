@@ -1,0 +1,32 @@
+ALEX MORGAN
+Backend Engineer | alex.morgan@example.com | Hyderabad, India
+
+SUMMARY
+Backend engineer with 4 years building REST services in Java and Python.
+
+SKILLS
+Languages: Java, Python, SQL
+Frameworks: Spring Boot, FastAPI, Hibernate
+Databases: MySQL, PostgreSQL, Redis
+Cloud: AWS (EC2, S3, RDS)
+Tools: Git, Maven, Postman, JUnit
+
+EXPERIENCE
+Software Engineer, Nimbus Systems — 2022 to present
+Built and maintained twelve REST endpoints in Spring Boot serving 40k daily requests.
+Cut p95 latency from 800ms to 210ms by adding Redis caching and fixing N+1 queries.
+Migrated the billing service from a monolith into a separate deployable.
+
+Junior Developer, Corvus Labs — 2021 to 2022
+Wrote CRUD APIs in Spring Boot with MySQL and JUnit coverage above 80 percent.
+
+PROJECTS
+Travel & Tourism Booking Platform
+Spring Boot microservices with MySQL and a React frontend. Implemented JWT auth,
+booking flow, and a payment stub. Deployed to AWS EC2.
+
+EDUCATION
+B.Tech, Computer Science — JNTU Hyderabad, 2021
+
+CERTIFICATIONS
+AWS Certified Cloud Practitioner, 2023
