@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.exceptions import VectorStoreError
 from app.rag.chunker import Chunk
 from app.rag.embedder import FakeEmbedder
 from app.rag.vector_store import VectorStore
@@ -133,3 +134,36 @@ def test_embeddings_are_returned_for_mmr(store: VectorStore) -> None:
     )
     hit = store.search(user_id=1, query="Java", n_results=5)[0]
     assert len(hit.embedding) == 32
+
+
+def test_a_cross_user_id_collision_raises_instead_of_reporting_success(
+    store: VectorStore,
+) -> None:
+    """Chroma drops id-colliding rows silently; we must not call that success."""
+    store.add_chunks(
+        user_id=1, document_id=10, filename="alice.pdf", document_type="resume",
+        chunks=_chunks(("Alice content", "Skills")),
+    )
+
+    with pytest.raises(VectorStoreError, match="did not persist"):
+        store.add_chunks(
+            user_id=2, document_id=10, filename="bob.pdf", document_type="resume",
+            chunks=_chunks(("Bob content", "Skills")),
+        )
+
+    # Alice's data must be untouched by the failed write.
+    assert store.count(user_id=1) == 1
+    assert store.search(user_id=1, query="Alice content", n_results=5)[0].content == "Alice content"
+
+
+def test_programming_errors_are_not_relabelled_as_vector_store_failures(
+    store: VectorStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bug in our own code must surface, not look like a Chroma outage."""
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise AttributeError("simulated bug in our own code")
+
+    monkeypatch.setattr(store, "_build_where", _boom)
+
+    with pytest.raises(AttributeError, match="simulated bug"):
+        store.count(user_id=1)
