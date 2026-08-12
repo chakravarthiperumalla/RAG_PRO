@@ -1,0 +1,33 @@
+"""Shared FastAPI dependencies."""
+from typing import Annotated, Optional
+
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import AuthError
+from app.core.security import decode_access_token
+from app.database.session import get_db
+from app.models import User
+
+_bearer = HTTPBearer(auto_error=False)
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+def get_current_user(
+    db: DbSession,
+    credentials: Annotated[Optional[HTTPAuthorizationCredentials], Depends(_bearer)] = None,
+) -> User:
+    """Resolve the bearer token to an active user, or raise AuthError."""
+    if credentials is None or not credentials.credentials:
+        raise AuthError("Authentication credentials were not provided.")
+
+    user_id = decode_access_token(credentials.credentials)
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise AuthError("Token does not correspond to an active user.")
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]

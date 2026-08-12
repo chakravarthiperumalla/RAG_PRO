@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api import auth as auth_routes
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
@@ -121,6 +122,8 @@ def create_app() -> FastAPI:
     async def health() -> dict[str, str]:
         """Liveness probe."""
         return {"status": "ok", "version": application.version}
+
+    application.include_router(auth_routes.router)
 
     return application
 
