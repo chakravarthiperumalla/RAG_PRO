@@ -1,7 +1,7 @@
 """Typed application configuration, sourced entirely from the environment."""
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -66,9 +66,14 @@ class Settings(BaseSettings):
 
         A password containing @ : / % or # would otherwise corrupt the
         user/host boundary of the URL and break the connection.
+
+        `quote`, not `quote_plus`: quote_plus encodes a space as "+", but
+        SQLAlchemy's URL parser decodes with unquote, which leaves "+"
+        untouched. A password containing a space would silently arrive at
+        MySQL corrupted. Verified against sqlalchemy 2.0.36.
         """
-        user = quote_plus(self.mysql_user)
-        password = quote_plus(self.mysql_password)
+        user = quote(self.mysql_user, safe="")
+        password = quote(self.mysql_password, safe="")
         return (
             f"mysql+pymysql://{user}:{password}"
             f"@{self.mysql_host}:{self.mysql_port}/{database}?charset=utf8mb4"

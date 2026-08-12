@@ -1,5 +1,7 @@
 """Settings must come from the environment, with no secret defaults."""
 import pytest
+from sqlalchemy.engine.url import make_url
+
 from app.core.config import Settings, get_settings
 
 
@@ -41,13 +43,21 @@ def test_get_settings_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     assert get_settings() is get_settings()
 
 
-def test_special_characters_in_password_are_encoded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MYSQL_PASSWORD", "p@ss:w/rd#1")
+@pytest.mark.parametrize(
+    "password",
+    ["p@ss:w/rd#1", "has space", "a+b", "plain", "%40already", "sp ace@and:colon"],
+)
+def test_password_round_trips_through_the_sqlalchemy_url_parser(
+    password: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever we encode must decode back to the exact original password."""
+    monkeypatch.setenv("MYSQL_PASSWORD", password)
     monkeypatch.setenv("JWT_SECRET", "test-secret")
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
 
-    url = Settings().database_url
+    url = make_url(Settings().database_url)
 
-    assert "p%40ss%3Aw%2Frd%231" in url
-    assert "p@ss:w/rd#1" not in url
-    assert url.count("@") == 1
+    assert url.password == password
+    assert url.username == "rag_app"
+    assert url.host == "localhost"
+    assert url.database == "resume_rag"
