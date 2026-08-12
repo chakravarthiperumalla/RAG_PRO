@@ -117,7 +117,7 @@ passlib==1.7.4
 bcrypt==4.0.1
 pypdf==5.1.0
 python-docx==1.1.2
-chromadb==0.6.3
+chromadb==1.5.9
 sentence-transformers==3.3.1
 langchain-text-splitters==0.3.4
 groq==0.15.0
@@ -2757,11 +2757,18 @@ def test_real_model_produces_384_dimensions() -> None:
 ```ini
 [pytest]
 testpaths = tests
+asyncio_default_fixture_loop_scope = function
 markers =
     slow: tests that download a model or call a network service
 filterwarnings =
     ignore::DeprecationWarning
 ```
+
+`asyncio_default_fixture_loop_scope` is set explicitly because pytest-asyncio emits a
+`PytestDeprecationWarning` on every run without it, which breaks the pristine-output rule.
+
+This file may already exist — Task 2 creates it for exactly that reason. If so, confirm its
+contents match the block above rather than rewriting it.
 
 - [ ] **Step 3: Run it and confirm it fails**
 
@@ -3305,8 +3312,15 @@ class VectorStore:
         documents = (raw.get("documents") or [[]])[0]
         metadatas = (raw.get("metadatas") or [[]])[0]
         distances = (raw.get("distances") or [[]])[0]
+
+        # chromadb 1.x returns embeddings as numpy arrays. A plain truthiness
+        # test on one raises "truth value of an array is ambiguous", so length
+        # and None are checked explicitly.
         embeddings_raw = raw.get("embeddings")
-        embeddings = embeddings_raw[0] if embeddings_raw else [[]] * len(documents)
+        if embeddings_raw is not None and len(embeddings_raw) > 0:
+            embeddings = embeddings_raw[0]
+        else:
+            embeddings = [[] for _ in documents]
 
         results: list[StoredChunk] = []
         for content, metadata, distance, embedding in zip(
