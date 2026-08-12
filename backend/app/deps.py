@@ -1,4 +1,5 @@
 """Shared FastAPI dependencies."""
+from functools import lru_cache
 from typing import Annotated, Optional
 
 from fastapi import Depends
@@ -9,6 +10,8 @@ from app.core.exceptions import AuthError
 from app.core.security import decode_access_token
 from app.database.session import get_db
 from app.models import User
+from app.rag.embedder import get_embedder
+from app.rag.vector_store import VectorStore
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -31,3 +34,16 @@ def get_current_user(
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+@lru_cache
+def _vector_store_singleton() -> VectorStore:
+    return VectorStore(embedder=get_embedder())
+
+
+def get_vector_store() -> VectorStore:
+    """Return the process-wide vector store. Overridden in tests."""
+    return _vector_store_singleton()
+
+
+Store = Annotated[VectorStore, Depends(get_vector_store)]

@@ -23,6 +23,7 @@ dist/
 # Runtime data
 chroma_data/
 uploads/
+backend/tests/_tmp_uploads/
 *.log
 
 # Models cache (repo-root embedding-model cache, not backend/app/models)

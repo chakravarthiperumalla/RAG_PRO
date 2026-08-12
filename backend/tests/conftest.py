@@ -19,6 +19,11 @@ if not (_REPO_ROOT / ".env").exists():
     os.environ.setdefault("GROQ_API_KEY", "test-key")
     os.environ.setdefault("MYSQL_PASSWORD", "test-password")
 
+# Redirect uploads into a test-owned directory so no test run ever writes into
+# the real uploads/ directory. Must be set before anything imports app.core.config
+# or main, since Settings() is cached the first time it is constructed.
+os.environ.setdefault("UPLOAD_DIRECTORY", str(Path(__file__).parent / "_tmp_uploads"))
+
 import pytest  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -48,19 +53,30 @@ def db() -> Iterator[Session]:
 
 
 @pytest.fixture()
-def client(db: Session) -> Iterator[TestClient]:
-    """A TestClient whose get_db dependency is bound to the test database.
+def client(db: Session, tmp_path: Path) -> Iterator[TestClient]:
+    """A TestClient bound to the test database and a throwaway vector store.
 
-    Routers are NOT mounted here. `create_app()` already mounts every router,
-    so mounting them again would register each route twice and let the fixture
-    drift away from how the real application is assembled.
+    Routers are NOT mounted here — `create_app()` already mounts them all.
+    Only dependencies are overridden.
     """
     application = create_app()
+
+    from app.deps import get_vector_store
+    from app.rag.embedder import FakeEmbedder
+    from app.rag.vector_store import VectorStore
+
+    test_store = VectorStore(
+        embedder=FakeEmbedder(dimension=32),
+        persist_directory=str(tmp_path / "chroma"),
+        collection_name="test_chunks",
+    )
 
     def _override_get_db() -> Iterator[Session]:
         yield db
 
     application.dependency_overrides[get_db] = _override_get_db
+    application.dependency_overrides[get_vector_store] = lambda: test_store
+
     with TestClient(application) as test_client:
         yield test_client
     application.dependency_overrides.clear()
