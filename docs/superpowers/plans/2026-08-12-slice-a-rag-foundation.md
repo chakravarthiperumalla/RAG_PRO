@@ -1687,11 +1687,13 @@ def db() -> Iterator[Session]:
 
 @pytest.fixture()
 def client(db: Session) -> Iterator[TestClient]:
-    """A TestClient whose get_db dependency is bound to the test database."""
-    application = create_app()
-    from app.api import auth as auth_router
+    """A TestClient whose get_db dependency is bound to the test database.
 
-    application.include_router(auth_router.router)
+    Routers are NOT mounted here. `create_app()` already mounts every router,
+    so mounting them again would register each route twice and let the fixture
+    drift away from how the real application is assembled.
+    """
+    application = create_app()
 
     def _override_get_db() -> Iterator[Session]:
         yield db
@@ -1866,6 +1868,7 @@ Add-Content -Path requirements.txt -Value "email-validator==2.2.0"
 ```python
 """Registration and authentication logic. No HTTP concepts appear here."""
 import logging
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -1877,6 +1880,16 @@ from app.models import User
 from app.schemas.auth import RegisterRequest, TokenResponse, UserResponse
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    """A throwaway bcrypt hash used to equalise failed-login timing.
+
+    Computed once on first use rather than at import, so the ~250ms bcrypt
+    cost is not paid by every process that merely imports this module.
+    """
+    return hash_password("not-a-real-password-timing-equaliser")
 
 
 class AuthService:
@@ -1908,15 +1921,21 @@ class AuthService:
         """Return the user for valid credentials, else raise AuthError.
 
         Unknown email and wrong password raise the identical error so the
-        endpoint cannot be used to enumerate registered accounts.
+        endpoint cannot be used to enumerate registered accounts. bcrypt is
+        run in both cases — see _dummy_hash — so the response *time* does not
+        give away what the response *body* deliberately conceals.
         """
         user = self._db.execute(
             select(User).where(User.email == email.lower())
         ).scalar_one_or_none()
 
-        if user is None or not verify_password(password, user.hashed_password):
-            raise AuthError("Incorrect email or password.")
-        if not user.is_active:
+        # Compare against a throwaway hash when the account does not exist.
+        # Short-circuiting on `user is None` would skip bcrypt entirely and
+        # return in a fraction of the time, which is trivially measurable.
+        stored_hash = user.hashed_password if user is not None else _dummy_hash()
+        password_matches = verify_password(password, stored_hash)
+
+        if user is None or not password_matches or not user.is_active:
             raise AuthError("Incorrect email or password.")
 
         logger.info("authenticated user id=%s", user.id)
@@ -3702,17 +3721,16 @@ Replace the `client` fixture body's router block and add a vector-store override
 ```python
 @pytest.fixture()
 def client(db: Session, tmp_path: Path) -> Iterator[TestClient]:
-    """A TestClient bound to the test database and a throwaway vector store."""
+    """A TestClient bound to the test database and a throwaway vector store.
+
+    Routers are NOT mounted here — `create_app()` already mounts them all.
+    Only dependencies are overridden.
+    """
     application = create_app()
 
-    from app.api import auth as auth_router
-    from app.api import documents as documents_router
     from app.deps import get_vector_store
     from app.rag.embedder import FakeEmbedder
     from app.rag.vector_store import VectorStore
-
-    application.include_router(auth_router.router)
-    application.include_router(documents_router.router)
 
     test_store = VectorStore(
         embedder=FakeEmbedder(dimension=32),
@@ -5301,14 +5319,11 @@ async def delete_session(
 
 - [ ] **Step 5: Extend `backend/tests/conftest.py`**
 
-In the `client` fixture, add the chat router and the LLM override. Inside the fixture, alongside the existing overrides:
+In the `client` fixture, add the LLM override. Inside the fixture, alongside the existing overrides — no `include_router` call, since `create_app()` already mounts the chat router:
 
 ```python
-    from app.api import chat as chat_router
     from app.deps import get_llm_dependency
     from app.rag.llm import FakeLLM
-
-    application.include_router(chat_router.router)
 
     fake_llm = FakeLLM(response="Based on your resume you know Java and Spring Boot [1].")
     application.dependency_overrides[get_llm_dependency] = lambda: fake_llm
