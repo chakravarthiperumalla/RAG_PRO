@@ -1,0 +1,83 @@
+"""Typed application configuration, sourced entirely from the environment."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# app/core/config.py -> app/core -> app -> backend -> repository root
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    """All runtime configuration. No secret has a usable default."""
+
+    model_config = SettingsConfigDict(
+        env_file=_REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    mysql_host: str = "localhost"
+    mysql_port: int = 3306
+    mysql_database: str = "resume_rag"
+    mysql_test_database: str = "resume_rag_test"
+    mysql_user: str = "rag_app"
+    mysql_password: str = ""
+
+    jwt_secret: str
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24
+
+    groq_api_key: str
+    groq_model: str = "llama-3.3-70b-versatile"
+    groq_timeout_seconds: int = 60
+
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    chroma_persist_directory: str = "../chroma_data"
+    chroma_collection: str = "document_chunks"
+
+    upload_directory: str = "../uploads"
+    max_upload_mb: int = 10
+
+    chunk_size: int = 800
+    chunk_overlap: int = 150
+
+    retrieval_top_k: int = 6
+    similarity_threshold: float = 0.25
+    mmr_lambda: float = 0.6
+    per_type_quota: int = 3
+
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    log_level: str = "INFO"
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        """Allow CORS_ORIGINS to be given as a comma-separated string."""
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    def _url_for(self, database: str) -> str:
+        return (
+            f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+            f"@{self.mysql_host}:{self.mysql_port}/{database}?charset=utf8mb4"
+        )
+
+    @property
+    def database_url(self) -> str:
+        """SQLAlchemy URL for the application database."""
+        return self._url_for(self.mysql_database)
+
+    @property
+    def test_database_url(self) -> str:
+        """SQLAlchemy URL for the isolated test database."""
+        return self._url_for(self.mysql_test_database)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the process-wide settings singleton."""
+    return Settings()
