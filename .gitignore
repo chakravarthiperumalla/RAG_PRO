@@ -1,0 +1,36 @@
+# Secrets
+.env
+.env.local
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+.vite/
+*.local
+
+# Runtime data
+chroma_data/
+uploads/
+*.log
+
+# Models cache
+.cache/
+models/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
