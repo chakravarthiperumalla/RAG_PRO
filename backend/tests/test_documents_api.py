@@ -1,6 +1,7 @@
 """Upload, processing, listing, isolation, and deletion."""
 import io
 
+import pytest
 from fastapi.testclient import TestClient
 
 UPLOAD = "/api/documents/upload"
@@ -132,3 +133,53 @@ def test_delete_removes_document_and_chunks(auth_client: TestClient) -> None:
 
 def test_missing_document_is_404(auth_client: TestClient) -> None:
     assert auth_client.get(f"{LIST}/9999").status_code == 404
+
+
+def test_failed_processing_leaves_no_orphaned_vectors(
+    auth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit failure after the vector write must not leave searchable data."""
+    from app.services.document_service import DocumentService
+
+    real_process_commit = DocumentService.process
+
+    def _explode_after_vectors(self, document_id: int, user_id: int):  # type: ignore[no-untyped-def]
+        # Let the real pipeline run, then simulate the DB commit failing at the
+        # point where the vectors have already been written.
+        original_commit = self._db.commit
+        calls = {"n": 0}
+
+        def _commit() -> None:
+            calls["n"] += 1
+            # 1st commit = PROCESSING status; 2nd = the COMPLETED write we break.
+            if calls["n"] == 2:
+                raise RuntimeError("simulated database failure after vector write")
+            original_commit()
+
+        monkeypatch.setattr(self._db, "commit", _commit)
+        return real_process_commit(self, document_id, user_id)
+
+    monkeypatch.setattr(DocumentService, "process", _explode_after_vectors)
+
+    response = _upload(auth_client)
+    assert response.status_code >= 400, "the upload should surface the failure"
+
+    store = auth_client.app.dependency_overrides[
+        __import__("app.deps", fromlist=["get_vector_store"]).get_vector_store
+    ]()
+    assert store.count(user_id=1) == 0, (
+        "vectors survived a failed ingest; the database and vector store now disagree"
+    )
+
+
+def test_delete_removes_vectors_as_well_as_rows(auth_client: TestClient) -> None:
+    """Deleting a document must clear it from the vector store too."""
+    document_id = _upload(auth_client).json()["id"]
+
+    store = auth_client.app.dependency_overrides[
+        __import__("app.deps", fromlist=["get_vector_store"]).get_vector_store
+    ]()
+    assert store.count(user_id=1) > 0
+
+    assert auth_client.delete(f"{LIST}/{document_id}").status_code == 204
+    assert store.count(user_id=1) == 0
