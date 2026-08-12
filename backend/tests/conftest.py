@@ -24,6 +24,11 @@ if not (_REPO_ROOT / ".env").exists():
 # or main, since Settings() is cached the first time it is constructed.
 os.environ.setdefault("UPLOAD_DIRECTORY", str(Path(__file__).parent / "_tmp_uploads"))
 
+# FakeEmbedder produces hash-based vectors in random directions, which rarely
+# clear a real similarity floor. Without this, every chat test would get the
+# no-evidence answer and prove nothing.
+os.environ.setdefault("SIMILARITY_THRESHOLD", "0.0")
+
 import pytest  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -61,8 +66,9 @@ def client(db: Session, tmp_path: Path) -> Iterator[TestClient]:
     """
     application = create_app()
 
-    from app.deps import get_vector_store
+    from app.deps import get_llm_dependency, get_vector_store
     from app.rag.embedder import FakeEmbedder
+    from app.rag.llm import FakeLLM
     from app.rag.vector_store import VectorStore
 
     test_store = VectorStore(
@@ -70,12 +76,14 @@ def client(db: Session, tmp_path: Path) -> Iterator[TestClient]:
         persist_directory=str(tmp_path / "chroma"),
         collection_name="test_chunks",
     )
+    fake_llm = FakeLLM(response="Based on your resume you know Java and Spring Boot [1].")
 
     def _override_get_db() -> Iterator[Session]:
         yield db
 
     application.dependency_overrides[get_db] = _override_get_db
     application.dependency_overrides[get_vector_store] = lambda: test_store
+    application.dependency_overrides[get_llm_dependency] = lambda: fake_llm
 
     with TestClient(application) as test_client:
         yield test_client

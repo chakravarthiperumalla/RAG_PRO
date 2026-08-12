@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import auth as auth_routes
+from app.api import chat as chat_routes
 from app.api import documents as document_routes
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -126,6 +127,7 @@ def create_app() -> FastAPI:
 
     application.include_router(auth_routes.router)
     application.include_router(document_routes.router)
+    application.include_router(chat_routes.router)
 
     return application
 

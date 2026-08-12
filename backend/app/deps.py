@@ -10,7 +10,10 @@ from app.core.exceptions import AuthError
 from app.core.security import decode_access_token
 from app.database.session import get_db
 from app.models import User
+from app.rag.chain import RAGChain
 from app.rag.embedder import get_embedder
+from app.rag.llm import LLM, get_llm
+from app.rag.retriever import Retriever
 from app.rag.vector_store import VectorStore
 
 _bearer = HTTPBearer(auto_error=False)
@@ -47,3 +50,19 @@ def get_vector_store() -> VectorStore:
 
 
 Store = Annotated[VectorStore, Depends(get_vector_store)]
+
+
+def get_llm_dependency() -> LLM:
+    """Return the process-wide LLM. Overridden in tests."""
+    return get_llm()
+
+
+def get_chain(
+    store: Annotated[VectorStore, Depends(get_vector_store)],
+    llm: Annotated[LLM, Depends(get_llm_dependency)],
+) -> RAGChain:
+    """Assemble a RAG chain from the injected store and model."""
+    return RAGChain(retriever=Retriever(store), llm=llm)
+
+
+Chain = Annotated[RAGChain, Depends(get_chain)]
