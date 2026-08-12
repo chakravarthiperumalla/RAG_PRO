@@ -1204,13 +1204,6 @@ class AuthError(AppError):
     code = "auth_error"
 
 
-class PermissionError_(AppError):
-    """Authenticated, but the resource belongs to someone else."""
-
-    status_code = 403
-    code = "forbidden"
-
-
 class NotFoundError(AppError):
     """Requested resource does not exist for this user."""
 
@@ -5417,9 +5410,7 @@ value in a component.
 | `--pen-soft` | `#E8EAFB` | `#232842` | selected/active backgrounds |
 | `--highlight` | `#F5E663` | `#4A4527` | cited passages only |
 | `--highlight-ink` | `#16181D` | `#F5E663` | text on a highlight |
-| `--gap` | `#9E4B34` | `#D08straight` | missing / not-found markers |
-
-Correction to the table above before you type it: `--gap` dark is `#D08A6E`.
+| `--gap` | `#9E4B34` | `#D08A6E` | missing / not-found markers |
 
 `--highlight` is reserved. It appears only behind text that was actually retrieved and
 cited. Using it for a hover state or a badge destroys the one signal the product exists to
@@ -6748,7 +6739,7 @@ export function AppLayout() {
           aria-expanded={mobileOpen}
           className="text-ink-muted hover:text-ink lg:hidden"
         >
-          {mobileOpen ? <Menu size={18} /> : <Menu size={18} />}
+          {mobileOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
 
         <span className="font-display text-base font-semibold tracking-tight text-ink">
