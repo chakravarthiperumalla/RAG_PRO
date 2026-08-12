@@ -47,7 +47,11 @@ class Settings(BaseSettings):
     chunk_overlap: int = 150
 
     retrieval_top_k: int = 6
-    similarity_threshold: float = 0.25
+    # Tuned for all-MiniLM-L6-v2, whose cosine similarities for genuinely
+    # related resume/JD passages commonly land in the 0.2-0.4 band. A 0.25
+    # floor was observed rejecting real matches — a question about missing
+    # requirements retrieved a single chunk at 0.27 and dropped the rest.
+    similarity_threshold: float = 0.15
     mmr_lambda: float = 0.6
     per_type_quota: int = 3
 

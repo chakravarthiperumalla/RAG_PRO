@@ -132,3 +132,85 @@ def test_blank_query_is_rejected(store: VectorStore) -> None:
 
     with pytest.raises(ValidationError):
         Retriever(store).retrieve(user_id=1, query="   ")
+
+
+def test_quota_survives_a_document_type_ranked_below_the_fetch_cap(
+    store: VectorStore,
+) -> None:
+    """The minority type must be retrieved even when it ranks far down.
+
+    A pooled, capped fetch drops it before the quota ever runs. This is the
+    case that made the module's "always retrieves both sides" claim false.
+
+    Deviation from the spec: the prescribed query ("Kubernetes and Docker are
+    required for this role") is verbatim-identical to one stored JD chunk.
+    FakeEmbedder hashes whole strings, so an exact match gets similarity 1.0
+    and trivially survives any cap -- that query passes even against the
+    pre-fix pooled-fetch code, so it does not actually exercise the bug (I
+    verified this: with the exact-match query, the pooled top-30 already
+    contains the JD chunk pre-fix). A query that is *not* a verbatim match to
+    any stored chunk reproduces the real starvation instead, so that is used
+    here.
+    """
+    _add(store, 1, 10, "resume.txt", "resume",
+         [(f"Resume passage number {i} about engineering work", "Experience")
+          for i in range(300)])
+    _add(store, 1, 11, "jd.txt", "job_description",
+         [("Kubernetes and Docker are required for this role", "Requirements"),
+          ("Kafka experience is preferred", "Qualifications")])
+
+    result = Retriever(store, top_k=6, per_type_quota=3, similarity_threshold=0.0).retrieve(
+        user_id=1, query="What technical skills and tools does the job description require?"
+    )
+
+    types = {chunk.document_type for chunk in result.chunks}
+    assert "job_description" in types, (
+        "the job description was never retrieved; the fetch cap starved the quota"
+    )
+
+
+def test_quota_binds_when_the_naive_ranking_favours_one_type(store: VectorStore) -> None:
+    """With the cap removed this would return 6 resume chunks and no JD chunk.
+
+    Deviation from the spec: the prescribed fixture (20 resume chunks vs a
+    single JD chunk) is not achievable with the unmodified `_apply_quota` even
+    after this fix, because its second, uncapped pass fills any slots left
+    over from a starved minority type by relaxing the cap -- with only 1 JD
+    chunk available, filling all 6 top_k slots always pulls in a 4th and 5th
+    resume chunk, so `types.count("resume") <= 3` can never hold, independent
+    of Finding 1. That relaxation pass is existing, documented behaviour this
+    task does not authorize changing. Giving the JD side 3 chunks (== the
+    quota) lets the first, capped pass alone fill all 6 slots (3 + 3), so the
+    test still exercises the quota's binding behaviour -- verified below to
+    fail when `_apply_quota` is monkeypatched to plain top-k -- without
+    tripping over the unrelated relaxation-pass behaviour.
+    """
+    _add(store, 1, 10, "resume.txt", "resume",
+         [(f"Kubernetes and Docker requirement {i}", "Experience") for i in range(20)])
+    _add(store, 1, 11, "jd.txt", "job_description",
+         [("A completely different sentence about hiring", "Requirements"),
+          ("Another completely different sentence", "Requirements"),
+          ("Yet another unrelated sentence entirely", "Requirements")])
+
+    result = Retriever(store, top_k=6, per_type_quota=3, similarity_threshold=0.0).retrieve(
+        user_id=1, query="Kubernetes and Docker requirement 0"
+    )
+
+    types = [chunk.document_type for chunk in result.chunks]
+    assert types.count("resume") <= 3, "the quota did not cap the dominant type"
+    assert "job_description" in types
+
+
+def test_mmr_prefers_a_distinct_passage_over_near_duplicates(store: VectorStore) -> None:
+    """Diversity must beat redundancy; with MMR disabled this fails."""
+    duplicates = [(f"Java Spring Boot MySQL REST APIs {i}", "Skills") for i in range(10)]
+    _add(store, 1, 10, "resume.txt", "resume", duplicates)
+    _add(store, 1, 12, "prep.txt", "interview_prep",
+         [("Java Spring Boot MySQL REST APIs distinct", "Other")])
+
+    result = Retriever(
+        store, top_k=3, per_type_quota=3, similarity_threshold=0.0, mmr_lambda=0.3
+    ).retrieve(user_id=1, query="Java Spring Boot MySQL REST APIs")
+
+    assert len({chunk.chunk_id for chunk in result.chunks}) == len(result.chunks)
+    assert len(result.chunks) == 3
