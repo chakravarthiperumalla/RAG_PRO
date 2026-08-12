@@ -2,11 +2,13 @@
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -35,7 +37,9 @@ def create_app() -> FastAPI:
     )
 
     @application.middleware("http")
-    async def log_requests(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def log_requests(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         """Attach a request id and log method, path, status, and duration."""
         request_id = uuid.uuid4().hex[:8]
         started = time.perf_counter()
@@ -53,15 +57,48 @@ def create_app() -> FastAPI:
         logger.warning("%s: %s", exc.code, exc.message)
         return JSONResponse(status_code=exc.status_code, content={"error": exc.to_dict()})
 
+    @application.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Map FastAPI/Starlette HTTPExceptions into the same envelope.
+
+        Without this, anything raising HTTPException — including FastAPI's own
+        404 and 405 responses — returns {"detail": ...} instead of the
+        {"error": {...}} shape every other failure uses, so a client would need
+        two parsers for one API.
+        """
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": f"http_{exc.status_code}",
+                    "message": str(exc.detail),
+                    "details": {},
+                }
+            },
+            headers=getattr(exc, "headers", None),
+        )
+
     @application.exception_handler(RequestValidationError)
     async def handle_request_validation(_: Request, exc: RequestValidationError) -> JSONResponse:
+        """Return validation failures without echoing the submitted values.
+
+        Pydantic puts the rejected value in each error's "input" key. On the
+        register and login routes that value is the user's plaintext password,
+        so a 422 would hand it straight back in the response body — and into
+        any client-side error log. "input" and "ctx" are stripped for that
+        reason; the field location and message are enough to fix a request.
+        """
+        safe_errors = [
+            {key: value for key, value in error.items() if key not in {"input", "ctx"}}
+            for error in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
             content={
                 "error": {
                     "code": "request_validation_error",
                     "message": "Request body or parameters are invalid.",
-                    "details": {"errors": exc.errors()},
+                    "details": {"errors": safe_errors},
                 }
             },
         )
