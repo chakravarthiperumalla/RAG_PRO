@@ -25,9 +25,9 @@ chroma_data/
 uploads/
 *.log
 
-# Models cache
+# Models cache (repo-root embedding-model cache, not backend/app/models)
 .cache/
-models/
+/models/
 
 # OS / editor
 Thumbs.db

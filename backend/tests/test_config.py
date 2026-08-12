@@ -40,7 +40,16 @@ def test_get_settings_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYSQL_PASSWORD", "secret")
     get_settings.cache_clear()
 
-    assert get_settings() is get_settings()
+    try:
+        assert get_settings() is get_settings()
+    finally:
+        # Without this, the lru_cache keeps the Settings built from this
+        # test's fake MYSQL_PASSWORD alive for the rest of the session:
+        # monkeypatch reverts the env var on teardown, but not the cached
+        # singleton, so any later test calling get_settings() fresh (e.g.
+        # test_models.py's fixture) would try to authenticate with "secret"
+        # instead of the real credential.
+        get_settings.cache_clear()
 
 
 @pytest.mark.parametrize(
