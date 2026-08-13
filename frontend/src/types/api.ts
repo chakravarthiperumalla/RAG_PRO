@@ -89,6 +89,17 @@ export interface ChatSessionSummary {
   created_at: string;
 }
 
+export interface DashboardSummary {
+  total_documents: number;
+  resumes: number;
+  job_descriptions: number;
+  total_chunks: number;
+  chat_sessions: number;
+  documents_by_type: Record<string, number>;
+  recent_documents: DocumentSummary[];
+  recent_sessions: ChatSessionSummary[];
+}
+
 export interface ApiError {
   error: { code: string; message: string; details: Record<string, unknown> };
 }
