@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      // Set data-theme before first paint so a persisted 'light' or 'dark'
+      // choice never flashes the opposite theme while React mounts. Mirrors
+      // the resolution logic in src/context/ThemeContext.tsx exactly: a
+      // stored 'system' value (or nothing stored) leaves the attribute
+      // unset so the prefers-color-scheme block in tokens.css takes over.
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('rag.theme');
+          if (stored === 'light' || stored === 'dark') {
+            document.documentElement.setAttribute('data-theme', stored);
+          }
+        } catch (e) {
+          /* localStorage unavailable; fall back to system preference */
+        }
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resume RAG Assistant</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

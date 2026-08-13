@@ -1,0 +1,67 @@
+/* The entire palette. No component may hard-code a colour. */
+
+:root {
+  --paper: #fbfaf7;
+  --surface: #ffffff;
+  --surface-sunk: #f4f2ec;
+  --ink: #16181d;
+  --ink-muted: #5c6068;
+  --rule: #dcd9d1;
+  --pen: #2f3abf;
+  --pen-hover: #242ea6;
+  --pen-soft: #e8eafb;
+  --highlight: #f5e663;
+  --highlight-ink: #16181d;
+  --gap: #9e4b34;
+  --gap-soft: #f7ebe7;
+  --ok: #2c6e4f;
+  --ok-soft: #e6f2ec;
+
+  --font-display: 'Fraunces Variable', Georgia, serif;
+  --font-body: 'Public Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-panel: 0 1px 2px rgb(22 24 29 / 6%), 0 8px 24px rgb(22 24 29 / 6%);
+}
+
+:root[data-theme='dark'] {
+  --paper: #14161a;
+  --surface: #1c1f25;
+  --surface-sunk: #101216;
+  --ink: #eceae4;
+  --ink-muted: #9ba0aa;
+  --rule: #2b2f37;
+  --pen: #8b96ff;
+  --pen-hover: #a3acff;
+  --pen-soft: #232842;
+  --highlight: #4a4527;
+  --highlight-ink: #f5e663;
+  --gap: #d08a6e;
+  --gap-soft: #2e211c;
+  --ok: #6cc294;
+  --ok-soft: #1b2b23;
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 30%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --paper: #14161a;
+    --surface: #1c1f25;
+    --surface-sunk: #101216;
+    --ink: #eceae4;
+    --ink-muted: #9ba0aa;
+    --rule: #2b2f37;
+    --pen: #8b96ff;
+    --pen-hover: #a3acff;
+    --pen-soft: #232842;
+    --highlight: #4a4527;
+    --highlight-ink: #f5e663;
+    --gap: #d08a6e;
+    --gap-soft: #2e211c;
+    --ok: #6cc294;
+    --ok-soft: #1b2b23;
+    --shadow-panel: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 30%);
+  }
+}
