@@ -8,10 +8,13 @@ from __future__ import annotations
 import logging
 import time
 from functools import lru_cache
-from typing import Optional, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Optional, Protocol, runtime_checkable
 
 from app.core.config import get_settings
 from app.core.exceptions import LLMError
+
+if TYPE_CHECKING:  # typing only; the runtime groq import stays lazy
+    from groq import Groq
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +48,7 @@ class GroqLLM:
         self._timeout = settings.groq_timeout_seconds
         self._client = None
 
-    def _get_client(self):  # type: ignore[no-untyped-def]
+    def _get_client(self) -> "Groq":
         """Create the Groq client once."""
         if self._client is None:
             try:

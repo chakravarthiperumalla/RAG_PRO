@@ -46,6 +46,7 @@ class RAGAnswer:
 
 
 def _to_source(position: int, chunk: StoredChunk) -> Source:
+    """Convert a retrieved chunk into a numbered, citable Source."""
     return Source(
         index=position,
         document_id=chunk.document_id,
