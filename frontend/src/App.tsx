@@ -1,26 +1,39 @@
-import { ThemeToggle } from './components/ThemeToggle';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import { RequireAuth } from './components/RequireAuth';
+import { AppLayout } from './layouts/AppLayout';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import Dashboard from './pages/Dashboard';
+import Documents from './pages/Documents';
+import Chat from './pages/Chat';
+import Settings from './pages/Settings';
 
-function App() {
+export default function App() {
   return (
-    <div className="min-h-screen bg-paper text-ink">
-      <header className="flex items-center justify-between border-b border-rule px-6 py-4">
-        <h1 className="font-display text-2xl">Resume RAG Assistant</h1>
-        <ThemeToggle />
-      </header>
-      <main className="px-6 py-10">
-        <p className="max-w-prose text-ink-muted">
-          Scaffold placeholder. The app shell, routes, and pages arrive in later tasks.
-        </p>
-        <p className="mt-4 max-w-prose">
-          Every claim this assistant makes traces back to a{' '}
-          <span className="evidence-mark">retrieved passage</span> like this one.
-        </p>
-        <p className="mt-4 font-mono text-sm text-ink-muted">
-          chunk_id: 8f3a21 · similarity: 0.842 · page: 3
-        </p>
-      </main>
-    </div>
+    <BrowserRouter>
+      <ToastProvider>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+            <Route
+              element={
+                <RequireAuth>
+                  <AppLayout />
+                </RequireAuth>
+              }
+            >
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/documents" element={<Documents />} />
+              <Route path="/chat" element={<Chat />} />
+              <Route path="/settings" element={<Settings />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </AuthProvider>
+      </ToastProvider>
+    </BrowserRouter>
   );
 }
-
-export default App;
