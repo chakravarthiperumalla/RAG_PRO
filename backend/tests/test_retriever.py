@@ -201,6 +201,57 @@ def test_quota_binds_when_the_naive_ranking_favours_one_type(store: VectorStore)
     assert "job_description" in types
 
 
+def test_the_flagship_question_surfaces_the_requirements_chunk(store: VectorStore) -> None:
+    """The regression this whole change exists to fix.
+
+    Dense similarity ranks the JD title and Education boilerplate above the
+    Requirements list for this meta-question, and the floor then cuts the
+    chunk holding the answer. BM25 must rescue it.
+    """
+    _add(store, 1, 10, "resume.txt", "resume",
+         [("Java, Spring Boot, MySQL, AWS, REST APIs", "Skills")])
+    _add(store, 1, 11, "jd.txt", "job_description", [
+        ("Associate Backend Engineer Deloitte", None),
+        ("Bachelor's degree in Computer Science or equivalent experience.", "Education"),
+        ("Java and Spring Boot 3+ years. MySQL. Docker and Kubernetes. CI/CD pipelines.",
+         "Requirements"),
+    ])
+
+    result = Retriever(store, top_k=6).retrieve(
+        user_id=1,
+        query="Which requirements from the job description are missing from my resume?",
+    )
+
+    contents = " ".join(chunk.content for chunk in result.chunks)
+    assert "Kubernetes" in contents, (
+        "the chunk holding the answer was not retrieved; hybrid ranking failed"
+    )
+
+
+def test_lexical_ranking_rescues_an_exact_token_dense_search_misses(
+    store: VectorStore,
+) -> None:
+    _add(store, 1, 10, "resume.txt", "resume",
+         [("Extensive prose about general software engineering practice.", "Summary"),
+          ("Temporal workflow orchestration", "Skills")])
+
+    result = Retriever(store, top_k=2).retrieve(user_id=1, query="Temporal")
+
+    assert any("Temporal" in chunk.content for chunk in result.chunks)
+
+
+def test_a_question_matching_nothing_still_returns_empty(store: VectorStore) -> None:
+    """The honest-refusal path must survive hybrid retrieval."""
+    _add(store, 1, 10, "resume.txt", "resume", [("Java and Spring Boot", "Skills")])
+
+    result = Retriever(store, similarity_threshold=1.01).retrieve(
+        user_id=1, query="zzzzqqqq unrelatedtoken"
+    )
+
+    assert result.chunks == []
+    assert result.is_empty
+
+
 def test_mmr_prefers_a_distinct_passage_over_near_duplicates(store: VectorStore) -> None:
     """Diversity must beat redundancy; with MMR disabled this fails."""
     duplicates = [(f"Java Spring Boot MySQL REST APIs {i}", "Skills") for i in range(10)]

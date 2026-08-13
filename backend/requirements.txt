@@ -21,3 +21,4 @@ pytest==8.3.4
 pytest-asyncio==0.25.0
 reportlab==4.2.5
 email-validator==2.2.0
+rank-bm25==0.2.2

@@ -1,13 +1,18 @@
-"""Retrieval approach B.
+"""Retrieval approach C: hybrid dense + lexical.
 
-Four mechanisms, each fixing a specific failure of plain top-k search:
+Five mechanisms, each fixing a specific failure of plain top-k search:
 
-  1. Over-fetch, so later filtering has candidates to work with.
-  2. A similarity floor, so weak matches are dropped instead of padding the
-     context and inviting the model to invent connections.
-  3. Maximal Marginal Relevance, so five near-identical passages from the same
+  1. Fetch every candidate for the user, so no per-type or pooled cap can ever
+     starve a document type before ranking even happens.
+  2. Dense (cosine) and lexical (BM25) rankings, fused by reciprocal rank
+     fusion, so an abstract question can still surface a chunk that is a bare
+     list of exact tokens — the case pure dense search gets wrong.
+  3. A similarity-or-BM25-hit eligibility test, so weak matches are dropped
+     instead of padding the context, while a chunk that only the lexical
+     ranker likes is not punished for a low dense score.
+  4. Maximal Marginal Relevance, so five near-identical passages from the same
      Skills block cannot crowd out everything else.
-  4. A per-document-type quota, so a resume-versus-JD question always retrieves
+  5. A per-document-type quota, so a resume-versus-JD question always retrieves
      both sides rather than filling every slot from the longer document.
 
 An empty result is a first-class outcome, not an error to paper over.
@@ -15,31 +20,17 @@ An empty result is a first-class outcome, not an error to paper over.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from app.core.config import get_settings
 from app.core.exceptions import ValidationError
+from app.rag.lexical import bm25_scores
 from app.rag.vector_store import StoredChunk, VectorStore
 
 logger = logging.getLogger(__name__)
 
-_OVERSAMPLE_FACTOR = 5
-_MAX_CANDIDATES = 100
-
-# Every document type the assistant reasons over. Retrieval fetches candidates
-# per type rather than from one pooled query, because a single pooled fetch is
-# capped and a long resume can push every job-description chunk below the cap —
-# the quota then never sees them, and "always retrieves both sides" silently
-# becomes false. Demonstrated: 300 resume chunks vs 2 JD chunks returned zero
-# JD chunks under a pooled fetch.
-_ALL_DOCUMENT_TYPES = (
-    "resume",
-    "job_description",
-    "company_info",
-    "interview_prep",
-    "other",
-)
+_RRF_K = 60
 
 
 @dataclass(frozen=True)
@@ -125,38 +116,66 @@ class Retriever:
         if not query or not query.strip():
             raise ValidationError("The question cannot be empty.")
 
-        fetch = min(self._top_k * _OVERSAMPLE_FACTOR, _MAX_CANDIDATES)
-
-        # One fetch per document type, so a type that exists but ranks below a
-        # pooled cap still reaches the quota pass. Types with no stored chunks
-        # simply return nothing, so the extra queries cost almost nothing.
-        types_to_search = list(document_types) if document_types else list(_ALL_DOCUMENT_TYPES)
-
-        candidates: list[StoredChunk] = []
-        for document_type in types_to_search:
-            candidates.extend(
-                self._store.search(
-                    user_id=user_id,
-                    query=query,
-                    n_results=fetch,
-                    document_types=[document_type],
-                    document_ids=document_ids,
-                )
-            )
-        candidates.sort(key=lambda chunk: chunk.similarity, reverse=True)
+        candidates = self._store.fetch_all(
+            user_id=user_id, document_types=document_types, document_ids=document_ids
+        )
         considered = len(candidates)
+        if not candidates:
+            return RetrievalResult(query, [], considered, 0)
 
-        surviving = [c for c in candidates if c.similarity >= self._threshold]
-        below = considered - len(surviving)
+        query_embedding = self._store.embed_query(query)
+        candidates = [
+            replace(
+                chunk,
+                similarity=max(0.0, min(1.0, _dot(query_embedding, chunk.embedding))),
+            )
+            for chunk in candidates
+        ]
 
-        if not surviving:
+        # Dense ranking: similarity descending.
+        dense_order = sorted(candidates, key=lambda chunk: chunk.similarity, reverse=True)
+
+        # Lexical ranking: BM25 descending, keeping only chunks with signal.
+        lexical_scores = bm25_scores([chunk.content for chunk in candidates], query)
+        lexical_order = [
+            chunk
+            for chunk, score in sorted(
+                zip(candidates, lexical_scores), key=lambda pair: pair[1], reverse=True
+            )
+            if score > 0.0
+        ]
+        lexical_hits = {chunk.chunk_id for chunk in lexical_order}
+
+        # Reciprocal rank fusion: a chunk missing from a ranker contributes
+        # nothing from it.
+        fused_score: dict[str, float] = {}
+        for rank, chunk in enumerate(dense_order):
+            fused_score[chunk.chunk_id] = fused_score.get(chunk.chunk_id, 0.0) + 1.0 / (
+                _RRF_K + rank
+            )
+        for rank, chunk in enumerate(lexical_order):
+            fused_score[chunk.chunk_id] = fused_score.get(chunk.chunk_id, 0.0) + 1.0 / (
+                _RRF_K + rank
+            )
+
+        # Eligibility preserves the honest-refusal guarantee: a chunk must
+        # clear the similarity floor OR have lexical signal.
+        eligible = [
+            c for c in candidates if c.similarity >= self._threshold or c.chunk_id in lexical_hits
+        ]
+        below = considered - len(eligible)
+
+        if not eligible:
             logger.info(
-                "retrieval found nothing above threshold %.2f for user=%s (%d considered)",
+                "retrieval found nothing above threshold %.2f nor any lexical hit "
+                "for user=%s (%d considered)",
                 self._threshold, user_id, considered,
             )
             return RetrievalResult(query, [], considered, below)
 
-        diversified = _mmr_order(surviving, self._lambda)
+        eligible.sort(key=lambda chunk: fused_score.get(chunk.chunk_id, 0.0), reverse=True)
+
+        diversified = _mmr_order(eligible, self._lambda)
         chosen = self._apply_quota(diversified)
         chosen.sort(key=lambda chunk: chunk.similarity, reverse=True)
 

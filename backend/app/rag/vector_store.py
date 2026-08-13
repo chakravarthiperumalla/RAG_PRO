@@ -206,6 +206,49 @@ class VectorStore:
 
         return self._to_stored_chunks(raw)
 
+    def embed_query(self, text: str) -> list[float]:
+        """Embed a query with the same model used for stored chunks."""
+        return self._embedder.embed_query(text)
+
+    def fetch_all(
+        self,
+        user_id: int,
+        document_types: Optional[list[str]] = None,
+        document_ids: Optional[list[int]] = None,
+    ) -> list[StoredChunk]:
+        """Return every stored chunk for this user, with its embedding.
+
+        Hybrid retrieval ranks in memory, so it needs the whole candidate set
+        rather than a pre-ranked top-k. At this product's scale a user has
+        tens to low hundreds of chunks, so this is a small read.
+
+        `similarity` is 0.0 here — there is no query to compare against. The
+        retriever computes it from the returned embedding.
+        """
+        collection = self._get_collection()
+        where = self._build_where(
+            user_id, document_type=document_types, document_id=document_ids
+        )
+        try:
+            raw = collection.get(
+                where=where, include=["documents", "metadatas", "embeddings"]
+            )
+        except _PROGRAMMING_ERRORS:
+            raise
+        except Exception as exc:
+            raise VectorStoreError("Failed to read stored chunks.") from exc
+
+        return self._to_stored_chunks(
+            {
+                "documents": [raw.get("documents") or []],
+                "metadatas": [raw.get("metadatas") or []],
+                "distances": [[1.0] * len(raw.get("documents") or [])],
+                "embeddings": [raw.get("embeddings")]
+                if raw.get("embeddings") is not None
+                else None,
+            }
+        )
+
     @staticmethod
     def _to_stored_chunks(raw: dict[str, Any]) -> list[StoredChunk]:
         """Flatten Chroma's batched response into StoredChunk objects.
