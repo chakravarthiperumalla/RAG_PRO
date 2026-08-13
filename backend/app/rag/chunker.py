@@ -78,7 +78,14 @@ def _match_section(line: str) -> Optional[str]:
 
 
 def _split_into_sections(text: str) -> list[tuple[Optional[str], str]]:
-    """Partition text into (section_name, body) pairs in document order."""
+    """Partition text into (section_name, body) pairs in document order.
+
+    The canonical section name is kept as the body's first line, not just as
+    metadata. A chunk that does not contain its own heading is invisible to
+    lexical search for that heading's terms — a Requirements block listing
+    "Docker and Kubernetes" scored 0.0 against a question about requirements
+    purely because the word never appeared in its text.
+    """
     sections: list[tuple[Optional[str], list[str]]] = []
     current_name: Optional[str] = None
     current_body: list[str] = []
@@ -89,7 +96,7 @@ def _split_into_sections(text: str) -> list[tuple[Optional[str], str]]:
             if current_body:
                 sections.append((current_name, current_body))
             current_name = matched
-            current_body = []
+            current_body = [matched]
         else:
             current_body.append(line)
 

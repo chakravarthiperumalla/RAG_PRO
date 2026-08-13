@@ -113,3 +113,39 @@ def test_heading_variants_are_recognised() -> None:
             [ParsedPage(page=1, text=f"{heading}\nJava and Python")], DocumentType.RESUME
         )
         assert chunks[0].section == "Skills", heading
+
+
+def test_chunk_text_carries_its_own_section_heading() -> None:
+    """A chunk must contain its heading, or lexical search cannot find it."""
+    chunks = chunk_pages(
+        [ParsedPage(page=1, text="REQUIRED SKILLS\nJava and Spring Boot. Docker and Kubernetes.")],
+        DocumentType.JOB_DESCRIPTION,
+    )
+
+    assert len(chunks) == 1
+    assert chunks[0].section == "Requirements"
+    assert "Requirements" in chunks[0].content, (
+        "the chunk does not contain its own heading, so BM25 scores it zero "
+        "for a query about requirements"
+    )
+    assert "Docker and Kubernetes" in chunks[0].content
+
+
+def test_the_canonical_name_is_used_not_the_raw_heading() -> None:
+    """Different wordings of one section must index the same vocabulary."""
+    for heading in ["REQUIRED SKILLS", "Minimum Qualifications", "What you'll need"]:
+        chunks = chunk_pages(
+            [ParsedPage(page=1, text=f"{heading}\nJava and Spring Boot")],
+            DocumentType.JOB_DESCRIPTION,
+        )
+        assert chunks[0].content.startswith("Requirements"), heading
+
+
+def test_unlabelled_text_is_unchanged() -> None:
+    """Text with no heading must not gain a phantom one."""
+    chunks = chunk_pages(
+        [ParsedPage(page=None, text="Just prose with no headings at all.")],
+        DocumentType.OTHER,
+    )
+    assert chunks[0].section is None
+    assert chunks[0].content == "Just prose with no headings at all."
